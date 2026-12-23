@@ -1,25 +1,3 @@
 {
-  "news": [
-    {
-      "id": "76a693f3-7dc6-4520-b8c4-69b0adcce743",
-      "tag": "News",
-      "date": "2026-12-23",
-      "title": {
-        "uk": "Я чмо",
-        "en": "Ya chmo"
-      },
-      "summary": {
-        "uk": "реально",
-        "en": ""
-      },
-      "body": {
-        "uk": "real",
-        "en": "real"
-      },
-      "image": null,
-      "published": true,
-      "pinned": false,
-      "createdAt": "2026-12-23T03:56:48.006Z"
-    }
-  ]
+  "news": []
 }
