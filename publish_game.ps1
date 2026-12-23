@@ -118,6 +118,13 @@ if (-not $Notes -and -not $BuildOnly) { $Notes = Read-Host 'Що нового? (
     $text = ([regex]'(?m)^config/name=.*$').Replace($text, { param($m) $m.Value.TrimEnd("`r") + "`nconfig/version=`"$Version`"" }, 1)
     if ($text -notmatch 'config/version=') { throw 'У project.godot немає config/name' }
     [IO.File]::WriteAllText($file, $text, $utf8)
+    # Godot сам кладе у збірку лише свої ресурси. Без *.bin у грі немає трави (maps/village/grass.bin).
+    $file = "$stage\project\export_presets.cfg"
+    $text = [regex]::Replace([IO.File]::ReadAllText($file), '(?m)^include_filter="([^"\r\n]*)"', { param($m)
+        $list = @($m.Groups[1].Value.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($list -notcontains '*.bin') { $list += '*.bin' }
+        'include_filter="' + ($list -join ',') + '"' })
+    [IO.File]::WriteAllText($file, $text, $utf8)
     $preset = [regex]::Match([IO.File]::ReadAllText("$stage\project\export_presets.cfg"), '(?m)^name="(.+)"').Groups[1].Value
     $env:APPDATA = "$stage\appdata"; $env:LOCALAPPDATA = "$stage\appdata"
     Start-Godot @('--headless', '--path', "`"$stage\project`"", '--import') "$stage\import"
@@ -126,6 +133,12 @@ if (-not $Notes -and -not $BuildOnly) { $Notes = Read-Host 'Що нового? (
     if (-not (Test-Path "$stage\package\$name.pck")) { throw 'Godot не створив файл гри' }
     Copy-Item $Engine "$stage\package\$name.exe"
     }
+    # Гра без цього файлу запускається, але в селі немає трави. Згадка з res:// — це лише посилання з розкладки карти.
+    $content = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$stage\package\$name.pck"))
+    if ($content.Contains('maps/village/village_layout.json') -and $content -notmatch '(?<!res://)maps/village/grass\.bin') {
+        throw 'У зібраній грі немає трави (файлу maps/village/grass.bin). У Godot відкрийте Project > Export > Resources, у полі «Filters to export non-resource files» впишіть *.bin і зберіть гру ще раз.'
+    }
+    $content = $null
     # Номер версії для гри. Кладемо завжди: лаунчер не прибирає старих файлів, тож застарілий номер лишився б у гравців.
     [IO.File]::WriteAllText("$stage\package\override.cfg", "[application]`n`nconfig/version=`"$Version`"`n", $utf8)
 
