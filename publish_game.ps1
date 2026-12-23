@@ -73,10 +73,16 @@ Write-Host "Викладаю проєкт: $Project"
 else { Write-Host "Викладаю зібрану гру: $built" }
 
 # Остання викладена версія.
-$latest = $null
-try { $latest = Invoke-RestMethod "https://api.github.com/repos/$repository/releases/latest" -Headers @{ 'User-Agent' = 'KurahivkaPublisher' } -TimeoutSec 20 }
-catch { if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw "GitHub недоступний: $($_.Exception.Message)" } }
-$old = if ($latest) { [Version]$latest.tag_name.TrimStart('v') } else { $null }
+# Питаємо сторінку випусків, а не API: в API лише 60 запитів на годину з однієї адреси, і їх витрачають лаунчери.
+$old = $null
+try {
+    $request = [Net.WebRequest]::Create("https://github.com/$repository/releases/latest")
+    $request.AllowAutoRedirect = $false; $request.UserAgent = 'KurahivkaPublisher'; $request.Timeout = 20000
+    $response = $request.GetResponse(); $location = $response.Headers['Location']; $response.Close()
+}
+catch { throw "GitHub недоступний, перевірте інтернет і спробуйте ще раз ($($_.Exception.Message))" }
+if ($location -match '/releases/tag/v?(\d+(?:\.\d+){1,3})$') { $old = [Version]$Matches[1] }
+elseif ($location -notmatch '/releases$') { throw "GitHub відповів незрозуміло: $location" }
 if (-not $Version) {
     $next = if ($old) { "$($old.Major).$($old.Minor + 1)" } else { '1.0' }
     if ($old) { Write-Host "Зараз викладено версію $old" }
@@ -95,11 +101,10 @@ if (-not $Notes -and -not $BuildOnly) { $Notes = Read-Host 'Що нового? (
     else {
     # Рушій гри: вказаний .exe або той самий, що в попередньому випуску. Шаблони експорту не потрібні.
     if (-not $Engine) {
-        if (-not $latest) { throw 'Для першого випуску вкажіть -Engine: .exe гри, зібраний у Godot (Export, без Debug)' }
+        if (-not $old) { throw 'Для першого випуску вкажіть -Engine: .exe гри, зібраний у Godot (Export, без Debug)' }
         Write-Host '1/4 Завантажую рушій із попередньої версії...'
-        $link = ($latest.assets | Where-Object { $_.name -eq $asset }).browser_download_url
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest $link -OutFile "$stage\previous.zip" -UseBasicParsing
+       $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest "https://github.com/$repository/releases/latest/download/$asset" -OutFile "$stage\previous.zip" -UseBasicParsing
         Expand-Archive "$stage\previous.zip" "$stage\previous"
         $Engine = "$stage\previous\$name.exe"
     }
