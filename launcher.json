@@ -1,3 +1,25 @@
 {
-  "news": []
+  "news": [
+    {
+      "id": "f997e8f8-5a4a-46b7-bc7d-fd0bdcaf9ca6",
+      "tag": "News",
+      "date": "2026-12-23",
+      "title": {
+        "uk": "124124",
+        "en": ""
+      },
+      "summary": {
+        "uk": "124124",
+        "en": ""
+      },
+      "body": {
+        "uk": "124124",
+        "en": ""
+      },
+      "image": null,
+      "published": true,
+      "pinned": false,
+      "createdAt": "2026-12-23T04:00:11.800Z"
+    }
+  ]
 }
