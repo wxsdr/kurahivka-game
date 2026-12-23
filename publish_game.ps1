@@ -1,7 +1,10 @@
 ﻿# Збирає гру з проєкту Godot і викладає її на GitHub. Лаунчери гравців самі побачать нову версію.
-# Звичайний запуск — подвійний клік по publish-game.bat. Для перевірки без викладання: -BuildOnly.
-param([string]$Project, [string]$Godot, [string]$Engine, [string]$Version, [string]$Notes, [string]$Output, [switch]$BuildOnly)
+# Перетягніть на publish-game.bat папку проєкту або вже зібрану гру (папку, .exe, .pck чи .zip). Подвійний клік бере проєкт із минулого разу.
+# Для перевірки без викладання: -BuildOnly.
+param([string]$Drop, [string]$Project, [string]$Godot, [string]$Engine, [string]$Version, [string]$Notes, [string]$Output, [switch]$BuildOnly)
 $ErrorActionPreference = 'Stop'
+# Розробник бачить лише пояснення, без технічного тексту.
+trap { Write-Host "`nНе викладено: $_" -ForegroundColor Red; exit 1 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $repository = 'wxsdr/kurahivka-game'
@@ -28,6 +31,34 @@ function Start-Godot([string[]]$arguments, [string]$log) {
     if ($process.ExitCode) { Get-Content "$log.err" -Encoding UTF8 -Tail 15 | Write-Host; throw "Godot завершився з кодом $($process.ExitCode)" }
 }
 
+# Що перетягнули: проєкт Godot чи зібрану гру. Повертає .pck зібраної гри або порожньо.
+function Find-BuiltGame([string]$path, [string]$temp) {
+    if (-not (Test-Path -LiteralPath $path)) { throw "Не знайдено: $path" }
+    if ([IO.Path]::GetExtension($path) -eq ".zip") { Expand-Archive -LiteralPath $path $temp; $path = $temp }
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        if ([IO.Path]::GetFileName($path) -eq "project.godot") { $script:Project = Split-Path $path; return }
+        $pack = [IO.Path]::ChangeExtension($path, ".pck")
+        if (-not (Test-Path -LiteralPath $pack)) { throw "Поруч немає $([IO.Path]::GetFileName($pack)). У Godot під час експорту вимкніть «Embed PCK» і перетягніть усю папку зі зібраною грою." }
+    }
+    else {
+        $found = Get-ChildItem -LiteralPath $path -Recurse -Depth 2 -Filter project.godot -File | Select-Object -First 1
+        if ($found) { $script:Project = $found.DirectoryName; return }
+        $packs = @(Get-ChildItem -LiteralPath $path -Recurse -Depth 2 -Filter *.pck -File)
+        if (-not $packs) { throw "Тут немає ні проєкту (project.godot), ні зібраної гри (.exe і .pck). Якщо є лише .exe, вимкніть «Embed PCK» під час експорту в Godot." }
+        if ($packs.Count -gt 1) { throw "У папці кілька файлів .pck. Перетягніть саме той, що треба викласти." }
+        $pack = $packs[0].FullName
+    }
+    if (-not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pack, ".exe")))) { throw "Поруч із $([IO.Path]::GetFileName($pack)) немає .exe з такою самою назвою" }
+    $pack
+}
+
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("krp-game-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory "$stage\project", "$stage\package", "$stage\appdata" | Out-Null
+$oldAppData = $env:APPDATA; $oldLocal = $env:LOCALAPPDATA
+try {
+$built = if ($Drop) { Find-BuiltGame $Drop "$stage\dropped" }
+
+if (-not $built) {
 # Шляхи на цьому комп'ютері питаємо лише першого разу.
 $saved = $null
 if (Test-Path $settingsFile) { $saved = Get-Content $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json }
@@ -37,6 +68,9 @@ if (-not $Project -or -not (Test-Path "$Project\project.godot")) { $Project = Se
 if (-not (Test-Path "$Project\project.godot")) { throw 'У цій папці немає project.godot' }
 if (-not $Godot -or -not (Test-Path $Godot)) { $Godot = Select-Path 'Виберіть програму Godot 4.8 (.exe)' $false }
 [IO.File]::WriteAllText($settingsFile, (@{ project = $Project; godot = $Godot } | ConvertTo-Json), $utf8)
+Write-Host "Викладаю проєкт: $Project"
+}
+else { Write-Host "Викладаю зібрану гру: $built" }
 
 # Остання викладена версія.
 $latest = $null
@@ -53,10 +87,12 @@ if ($Version -notmatch '^\d{1,5}\.\d{1,5}(\.\d{1,5})?$') { throw 'Версія �
 if ($old -and [Version]$Version -le $old) { throw "Версія має бути більшою за $old" }
 if (-not $Notes -and -not $BuildOnly) { $Notes = Read-Host 'Що нового? (один рядок, його побачать гравці)' }
 
-$stage = Join-Path ([IO.Path]::GetTempPath()) ('krp-game-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory "$stage\project", "$stage\package", "$stage\appdata" | Out-Null
-$oldAppData = $env:APPDATA; $oldLocal = $env:LOCALAPPDATA
-try {
+    if ($built) {
+        Write-Host "2/4 Копіюю зібрану гру..."
+        Copy-Item -LiteralPath $built "$stage\package\$name.pck"
+        Copy-Item -LiteralPath ([IO.Path]::ChangeExtension($built, ".exe")) "$stage\package\$name.exe"
+    }
+    else {
     # Рушій гри: вказаний .exe або той самий, що в попередньому випуску. Шаблони експорту не потрібні.
     if (-not $Engine) {
         if (-not $latest) { throw 'Для першого випуску вкажіть -Engine: .exe гри, зібраний у Godot (Export, без Debug)' }
@@ -84,18 +120,26 @@ try {
     $env:APPDATA = $oldAppData; $env:LOCALAPPDATA = $oldLocal
     if (-not (Test-Path "$stage\package\$name.pck")) { throw 'Godot не створив файл гри' }
     Copy-Item $Engine "$stage\package\$name.exe"
+    }
+    # Номер версії для гри. Кладемо завжди: лаунчер не прибирає старих файлів, тож застарілий номер лишився б у гравців.
+    [IO.File]::WriteAllText("$stage\package\override.cfg", "[application]`n`nconfig/version=`"$Version`"`n", $utf8)
 
     Write-Host '3/4 Перевіряю, чи гра запускається...'
     $env:APPDATA = "$stage\appdata"; $env:LOCALAPPDATA = "$stage\appdata"
-    $test = Start-Process "$stage\package\$name.exe" -ArgumentList '--headless', '--quit-after', '120' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$stage\run.out" -RedirectStandardError "$stage\run.err"
+    $test = Start-Process "$stage\package\$name.exe" -ArgumentList '--headless', '--quit-after', '120', '--', '--join=127.0.0.1:9' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$stage\run.out" -RedirectStandardError "$stage\run.err"
     $null = $test.Handle
     if (-not $test.WaitForExit(90000)) { $test.Kill(); throw 'Зібрана гра зависла під час перевірки' }
     $env:APPDATA = $oldAppData; $env:LOCALAPPDATA = $oldLocal
     $broken = @(Get-Content "$stage\run.out", "$stage\run.err" -Encoding UTF8 | Where-Object { $_ -match 'SCRIPT ERROR|Parse Error|Failed to load' })
     if ($test.ExitCode -or $broken) { $broken | Select-Object -First 10 | Write-Host -ForegroundColor Red; throw "Зібрана гра не запускається (код $($test.ExitCode))" }
 
+    # Гра має розуміти адресу сервера від лаунчера, інакше «Грати» нікуди не заведе.
+    if (-not (Get-Content "$stage\run.out" -Encoding UTF8 | Where-Object { $_ -match "Підключення до 127\.0\.0\.1:9" })) {
+        throw "Ця копія гри не вміє заходити на сервер із лаунчера. Потрібен проєкт версії 17.36 або новішої (scripts\multiplayer\network.gd, scenes\ui\main.gd, scenes\ui\net_handshake.gd)."
+    }
+
     $files = [ordered]@{}
-    foreach ($item in "$name.exe", "$name.pck") { $files[$item] = (Get-FileHash "$stage\package\$item" -Algorithm SHA256).Hash.ToLower() }
+    foreach ($item in "$name.exe", "$name.pck", "override.cfg") { $files[$item] = (Get-FileHash "$stage\package\$item" -Algorithm SHA256).Hash.ToLower() }
     [IO.File]::WriteAllText("$stage\package\version.json", ([ordered]@{ version = $Version; files = $files } | ConvertTo-Json), $utf8)
     if (-not $Output) { $Output = Join-Path $PSScriptRoot 'build' }
     New-Item -ItemType Directory -Force $Output | Out-Null
