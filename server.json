@@ -1,4 +1,7 @@
 {
-  "address": "",
-  "message": { "uk": "", "en": "" }
+    "address":  "",
+    "message":  {
+                    "uk":  "",
+                    "en":  ""
+                }
 }
