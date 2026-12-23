@@ -1,0 +1,6 @@
+# Зібрана гра йде у Releases, а не сюди. Шляхи в кожного свої.
+build/
+my-paths.json
+*.zip
+*.exe
+*.pck
